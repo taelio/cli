@@ -80,6 +80,7 @@ func persistentPreRunE(command *cobra.Command, _ []string) error {
 			"not logged in: run `tael login`, or provide a token via --token or "+envAPIToken))
 	}
 	apiClient = client.New(configuration.Token, configuration.BaseURL, version)
+	apiClient.WorkspaceID = configuration.WorkspaceID
 	return nil
 }
 
@@ -89,6 +90,9 @@ type configuration struct {
 	Token     string
 	BaseURL   string
 	Workspace string
+	// WorkspaceID is the workspace chosen with `tael workspace use`, from
+	// the config file only; the flag and environment carry the slug.
+	WorkspaceID string
 }
 
 // resolveConfiguration merges the three configuration sources for every
@@ -97,9 +101,10 @@ func resolveConfiguration(command *cobra.Command) configuration {
 	saved := readConfigFile()
 	flags := command.Root().PersistentFlags()
 	return configuration{
-		Token:     resolveSetting(flagStringValue(flags, "token"), os.Getenv(envAPIToken), saved.Token, ""),
-		BaseURL:   resolveSetting(flagStringValue(flags, "base-url"), os.Getenv(envBaseURL), saved.BaseURL, defaultBaseURL),
-		Workspace: resolveSetting(flagStringValue(flags, "workspace"), os.Getenv(envWorkspace), saved.Workspace, ""),
+		Token:       resolveSetting(flagStringValue(flags, "token"), os.Getenv(envAPIToken), saved.Token, ""),
+		BaseURL:     resolveSetting(flagStringValue(flags, "base-url"), os.Getenv(envBaseURL), saved.BaseURL, defaultBaseURL),
+		Workspace:   resolveSetting(flagStringValue(flags, "workspace"), os.Getenv(envWorkspace), saved.Workspace, ""),
+		WorkspaceID: saved.WorkspaceID,
 	}
 }
 
@@ -151,6 +156,9 @@ func commandRequiresAuth(command *cobra.Command) bool {
 	case "help", cobra.ShellCompRequestCmd, cobra.ShellCompNoDescRequestCmd:
 		return false
 	}
+	if isShellCompletionCommand(command) {
+		return false
+	}
 	for current := command; current != nil; current = current.Parent() {
 		if current.Annotations == nil {
 			continue
@@ -160,4 +168,17 @@ func commandRequiresAuth(command *cobra.Command) bool {
 		}
 	}
 	return true
+}
+
+// isShellCompletionCommand reports whether the command is cobra's
+// `completion <shell>` generator or one of its shells. Cobra adds it at
+// execution time, so it cannot carry the annotation; Homebrew runs it while
+// installing, before anyone has logged in.
+func isShellCompletionCommand(command *cobra.Command) bool {
+	for current := command; current != nil; current = current.Parent() {
+		if current.Name() == "completion" && current.HasParent() && !current.Parent().HasParent() {
+			return true
+		}
+	}
+	return false
 }
